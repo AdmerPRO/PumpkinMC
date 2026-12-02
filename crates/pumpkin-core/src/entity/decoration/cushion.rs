@@ -7,9 +7,11 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::Metadata;
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::version::JavaMinecraftVersion;
 
@@ -87,6 +89,29 @@ impl CushionEntity {
         stack
             .get_data_component::<pumpkin_data::data_component_impl::CushionColorImpl>()
             .map_or_else(|| Self::color_from_item(stack.get_item()), |c| c.color.id())
+    }
+
+    pub fn destroy_if_in_fire(&self) {
+        if self.entity.is_removed() {
+            return;
+        }
+        let bounding_box = self.entity.bounding_box.load();
+        let min = BlockPos::floored(
+            bounding_box.min.x.next_up(),
+            bounding_box.min.y.next_up(),
+            bounding_box.min.z.next_up(),
+        );
+        let max = BlockPos::floored(
+            bounding_box.max.x.next_down(),
+            bounding_box.max.y.next_down(),
+            bounding_box.max.z.next_down(),
+        );
+        let world = self.entity.world.load();
+        if BlockPos::between_closed(min, max)
+            .any(|pos| world.get_block(&pos).has_tag(&tag::Block::MINECRAFT_FIRE))
+        {
+            self.damage(self, 1.0, DamageType::IN_FIRE);
+        }
     }
 
     fn drop_and_remove(&self) {

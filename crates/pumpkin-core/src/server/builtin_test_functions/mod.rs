@@ -9,6 +9,7 @@ mod comparators_extended;
 mod composter_and_cauldron;
 mod containers_and_commands;
 mod containers_and_hoppers_extended;
+mod cushion;
 mod dispenser_utilities;
 mod dispensers_and_crafters;
 mod dispensers_and_droppers_extended;
@@ -87,6 +88,7 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:shearing_tool_loot_and_item_events", sheep_shearing::test_shearing_tool_loot_and_item_events);
         register_test_function("pumpkin:sign_authorization_click_commands_and_applicators", sign_authorization::test_sign_authorization_click_commands_and_applicators);
         register_test_function("pumpkin:block_tuning_and_invert", block_tuning_and_invert::test_block_tuning_and_invert);
+        register_test_function("pumpkin:cushion_placement_in_fire", cushion::test_cushion_placement_in_fire);
         register_test_function("pumpkin:commands_gamemode_give_setblock", commands_and_gamemode::test_commands_gamemode_give_setblock);
         register_test_function("pumpkin:list_counts_visible_simulated_players", commands_and_gamemode::test_list_counts_visible_simulated_players);
         register_test_function("pumpkin:ban_ip_rejects_simulated_players", commands_and_gamemode::test_ban_ip_rejects_simulated_players);

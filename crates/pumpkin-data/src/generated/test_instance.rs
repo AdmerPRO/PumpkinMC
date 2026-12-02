@@ -162,6 +162,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:creeper_should_run_from_cat" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/creeper_should_run_from_cat.json"
         )),
+        "pumpkin:cushion_placement_in_fire" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/cushion_placement_in_fire.json"
+        )),
         "pumpkin:daylight_detector_normal_and_inverted_signal" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/daylight_detector_normal_and_inverted_signal.json"
         )),
@@ -737,6 +740,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:crafter_crafts_sticks_from_two_planks",
         "pumpkin:crafter_dispenses_crafting_remainders",
         "pumpkin:creeper_should_run_from_cat",
+        "pumpkin:cushion_placement_in_fire",
         "pumpkin:daylight_detector_normal_and_inverted_signal",
         "pumpkin:detector_rail_activates_on_chest_minecart",
         "pumpkin:detector_rail_minecart",
