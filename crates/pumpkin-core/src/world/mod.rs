@@ -5991,6 +5991,22 @@ impl World {
         true
     }
 
+    fn finish_entity_unload(&self, entity: &dyn EntityBase) {
+        let base = entity.get_entity();
+        if base
+            .removal_reason
+            .compare_exchange(None, Some(RemovalReason::UnloadedToChunk))
+            .is_ok()
+        {
+            base.removed.store(true, Ordering::Release);
+        }
+        self.entity_tracker.remove_entity(entity, self);
+        self.spawn_state.load().remove_entity(self, entity);
+        if let Some(mob) = entity.get_mob() {
+            mob.get_mob_entity().finish_removal(mob);
+        }
+    }
+
     pub async fn remove_entities_in_chunks(
         &self,
         chunks: impl IntoIterator<Item = impl std::borrow::Borrow<Vector2<i32>>>,
@@ -6024,19 +6040,7 @@ impl World {
             .await;
 
         for entity in entities_to_remove {
-            let base = entity.get_entity();
-            if base
-                .removal_reason
-                .compare_exchange(None, Some(RemovalReason::UnloadedToChunk))
-                .is_ok()
-            {
-                base.removed.store(true, Ordering::Release);
-            }
-            self.entity_tracker.remove_entity(entity.as_ref(), self);
-            self.spawn_state.load().remove_entity(self, entity.as_ref());
-            if let Some(mob) = entity.get_mob() {
-                mob.get_mob_entity().finish_removal(mob);
-            }
+            self.finish_entity_unload(entity.as_ref());
         }
 
         for chunk_pos in &chunks_set {
@@ -8372,6 +8376,15 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire(&server, event).await;
         }
+
+        // Saves and unload callbacks must see the live entities before teardown.
+        let entities = self.entities.swap(Arc::new(Vec::new()));
+        for entity in entities.iter() {
+            self.finish_entity_unload(entity.as_ref());
+        }
+        self.entity_tracker.entity_map.clear();
+        self.block_entities.clear();
+        self.level.world_portal.store(Arc::new(None));
     }
 
     async fn save_forced_chunks(&self) {
@@ -9248,6 +9261,67 @@ mod tests {
             GameRuleValue::Int(v) => assert_eq!(*v, 20),
             GameRuleValue::Bool(_) => panic!("expected int"),
         }
+    }
+
+    #[tokio::test]
+    async fn unloading_world_releases_entities_and_level_portal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{
+            Entity, EntityBase, ai::test_support::world, item::ItemEntity, passive::cow::CowEntity,
+        };
+        use pumpkin_data::entity::EntityType;
+        use pumpkin_util::math::vector3::Vector3;
+        use std::sync::Arc;
+
+        let folder = tempfile::tempdir()?;
+        for populated in [false, true] {
+            let world = world(&folder);
+            world
+                .level
+                .world_portal
+                .store(Arc::new(Some(Arc::new(super::WorldPortal(world.clone())))));
+            let cow = CowEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::COW,
+            ));
+            if populated {
+                world.add_entity_silent(cow.clone());
+            }
+            let item = Arc::new(ItemEntity::new_empty(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::ITEM,
+            )));
+            if populated {
+                world.add_entity_silent(item.clone());
+                assert!(
+                    cow.get_entity()
+                        .add_passenger_forced(cow.clone(), item.clone())
+                );
+            }
+            let weak_item = Arc::downgrade(&item);
+            let weak_cow = Arc::downgrade(&cow);
+            let weak_world = Arc::downgrade(&world);
+            drop(cow);
+            drop(item);
+
+            let reader = world.entities.load_full();
+
+            world.unload().await;
+            assert!(world.entities.load().is_empty());
+            assert!(world.entity_tracker.entity_map.is_empty());
+            assert!(world.level.world_portal.load().is_none());
+            drop(world);
+            if populated {
+                assert!(weak_world.upgrade().is_some());
+            }
+            drop(reader);
+            assert!(weak_cow.upgrade().is_none());
+            assert!(weak_item.upgrade().is_none());
+            assert!(weak_world.upgrade().is_none());
+        }
+        Ok(())
     }
 
     #[tokio::test]

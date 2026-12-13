@@ -178,11 +178,9 @@ impl<S: CommandSource> Tree<S> {
 
     /// Adds a [`CommandDetachedNode`] to the root node of this tree.
     pub fn add_child_to_root(&mut self, node: impl Into<CommandDetachedNode<S>>) -> CommandNodeId {
-        // First, attach the node to this tree.
         let node = node.into();
         let name = node.meta.literal.to_string();
-        let node = self.attach(node.into());
-        let node = self.add_attached_child(ROOT_NODE_ID, node);
+        let node = self.add_child(ROOT_NODE_ID, node);
 
         // This is safe as the node ID now points to a `CommandAttachedNode`.
         let node = CommandNodeId(node.0);
@@ -206,9 +204,21 @@ impl<S: CommandSource> Tree<S> {
             "Cannot add a CommandDetachedNode as a child of a non-root node"
         );
 
-        // First, attach the node to this tree.
-        let node = self.attach(node);
-        self.add_attached_child(parent, node)
+        let name = node.name();
+        if let Some(child) = self[parent].children_ref().get(&name).copied() {
+            let node = node.decompose();
+            self.ids_map.insert(node.owned.global_id, child);
+            if let Some(command) = node.owned.command {
+                self[child].set_command(Some(command));
+            }
+            for grandchild in node.children.into_values() {
+                self.add_child(child, grandchild);
+            }
+            child
+        } else {
+            let node = self.attach(node);
+            self.add_attached_child(parent, node)
+        }
     }
 
     /// Adds an already-attached child to a given node.
@@ -245,6 +255,14 @@ impl<S: CommandSource> Tree<S> {
         } else {
             self[parent].children_mut_ref().insert(node_name, node);
             node
+        }
+    }
+
+    /// Releases executors while preserving IDs used by existing redirections.
+    pub(crate) fn release_commands(&mut self, node: NodeId) {
+        self[node].set_command(None);
+        for child in self.get_children(node) {
+            self.release_commands(child);
         }
     }
 
@@ -494,6 +512,18 @@ mod test {
     use crate::node::attached::NodeId;
     use crate::node::tree::{AmbiguityConsumer, Tree};
     use crate::source::DummySource;
+
+    #[test]
+    fn duplicate_registration_reuses_subtree() {
+        let mut tree = Tree::<DummySource>::new();
+        for _ in 0..32 {
+            tree.add_child_to_root(
+                CommandArgumentBuilder::new("foo", "A test command")
+                    .then(LiteralArgumentBuilder::new("bar")),
+            );
+        }
+        assert_eq!(tree.size(), 3);
+    }
 
     #[test]
     fn adding_nodes() {

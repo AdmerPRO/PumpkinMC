@@ -13,6 +13,7 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::random::{RandomDeriverImpl, RandomImpl};
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -459,10 +460,10 @@ impl PoolElementKind {
             }),
             Self::Feature(_) => vec![JigsawBlock {
                 pos: offset,
-                name: "minecraft:bottom".to_string(),
-                target: "minecraft:empty".to_string(),
-                pool: "minecraft:empty".to_string(),
-                final_state: "minecraft:air".to_string(),
+                name: "minecraft:bottom".into(),
+                target: "minecraft:empty".into(),
+                pool: "minecraft:empty".into(),
+                final_state: "minecraft:air".into(),
                 joint: JigsawJointType::Rollable,
                 facing: pumpkin_util::BlockDirection::Down,
                 up: pumpkin_util::BlockDirection::South,
@@ -723,10 +724,10 @@ impl JigsawJointType {
 #[derive(Clone)]
 pub struct JigsawBlock {
     pub pos: BlockPos,
-    pub name: String,
-    pub target: String,
-    pub pool: String,
-    pub final_state: String,
+    pub name: Cow<'static, str>,
+    pub target: Cow<'static, str>,
+    pub pool: Cow<'static, str>,
+    pub final_state: Cow<'static, str>,
     pub joint: JigsawJointType,
     pub facing: pumpkin_util::BlockDirection,
     pub up: pumpkin_util::BlockDirection,
@@ -776,13 +777,26 @@ impl JigsawBlock {
 
         Some(Self {
             pos: BlockPos(block.pos),
-            name: nbt.get_string("name").unwrap_or_default().to_string(),
-            target: nbt.get_string("target").unwrap_or_default().to_string(),
-            pool: nbt.get_string("pool").unwrap_or_default().to_string(),
+            name: nbt
+                .get_string("name")
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            target: nbt
+                .get_string("target")
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            pool: nbt
+                .get_string("pool")
+                .unwrap_or_default()
+                .to_string()
+                .into(),
             final_state: nbt
                 .get_string("final_state")
                 .unwrap_or_default()
-                .to_string(),
+                .to_string()
+                .into(),
             joint: JigsawJointType::from_str(nbt.get_string("joint").unwrap_or_default()),
             facing,
             up,
@@ -809,10 +823,10 @@ impl From<&pumpkin_data::structure_metadata::StaticJigsawBlock> for JigsawBlock 
                 static_jigsaw.pos[1],
                 static_jigsaw.pos[2],
             )),
-            name: static_jigsaw.name.to_string(),
-            target: static_jigsaw.target.to_string(),
-            pool: static_jigsaw.pool.to_string(),
-            final_state: static_jigsaw.final_state.to_string(),
+            name: Cow::Borrowed(static_jigsaw.name),
+            target: Cow::Borrowed(static_jigsaw.target),
+            pool: Cow::Borrowed(static_jigsaw.pool),
+            final_state: Cow::Borrowed(static_jigsaw.final_state),
             joint: match static_jigsaw.joint {
                 pumpkin_data::structure_metadata::StaticJigsawJointType::Aligned => {
                     JigsawJointType::Aligned
@@ -1126,6 +1140,31 @@ impl StructureGenerator for JigsawGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_jigsaw_identifiers_are_reused_between_attempts() {
+        use pumpkin_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
+        let pool =
+            TemplatePool::discover("minecraft:ancient_city/city_center").expect("valid pool");
+        let kind = &pool.elements[0].kind;
+        let blocks = || {
+            kind.get_shuffled_jigsaw_blocks(
+                BlockPos::new(0, 0, 0),
+                pumpkin_data::Rotation::None,
+                &mut RandomGenerator::Xoroshiro(Xoroshiro::from_seed(42)),
+            )
+        };
+        let first = blocks();
+        let second = blocks();
+        assert!(!first.is_empty());
+        for (a, b) in first.iter().zip(&second) {
+            assert_eq!(a.pos, b.pos);
+            assert_eq!(a.name.as_ptr(), b.name.as_ptr());
+            assert_eq!(a.target.as_ptr(), b.target.as_ptr());
+            assert_eq!(a.pool.as_ptr(), b.pool.as_ptr());
+            assert_eq!(a.final_state.as_ptr(), b.final_state.as_ptr());
+        }
+    }
 
     #[test]
     fn pool_element_type_defaults_to_minecraft() {

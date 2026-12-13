@@ -26,6 +26,8 @@ use super::structures::StructurePosition;
 type StrongholdChunks = Option<Vec<(i32, i32)>>;
 type CachedStructureStart = Arc<OnceLock<Option<StructurePosition>>>;
 
+const MAX_CACHED_STRUCTURE_STARTS: usize = 1024;
+
 /// stronghold lookup.
 pub enum StrongholdLayout<'a> {
     Pending,
@@ -49,9 +51,8 @@ pub struct GlobalStructureCache {
     stronghold_bounds: OnceLock<StrongholdRingBounds>,
     /// Memoized structure starts, keyed by (structure, start chunk x, start chunk z).
     ///
-    /// A jigsaw structure's placement is fully determined by its start chunk and the
-    /// world seed, so it is computed once here instead of being recomputed for every
-    /// surrounding chunk whose structure references overlap it.
+    /// Completed, unused entries are evicted in batches above 1024 starts. Entries
+    /// held by callers stay pinned, including computations still in progress.
     structure_starts: OnceLock<DashMap<(StructureKeys, i32, i32), CachedStructureStart>>,
 }
 
@@ -211,7 +212,22 @@ impl GlobalStructureCache {
             || cache.entry(cache_key).or_default().value().clone(),
             |cached| cached.value().clone(),
         );
-        start.get_or_init(compute).clone()
+        let result = start.get_or_init(compute).clone();
+        drop(start);
+        if cache.len() > MAX_CACHED_STRUCTURE_STARTS {
+            // Evict a batch to amortize the shard scan. A returned StructurePosition
+            // owns its collector independently of the memoization cell.
+            let mut remaining = cache.len().saturating_sub(MAX_CACHED_STRUCTURE_STARTS / 2);
+            cache.retain(|_, entry| {
+                if remaining > 0 && Arc::strong_count(entry) == 1 && entry.get().is_some() {
+                    remaining -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        result
     }
 
     /// Calculates the 128 ring positions matching vanilla Minecraft's
@@ -710,6 +726,25 @@ mod tests {
         GlobalStructureCache, apply_frequency_reduction, get_start_chunk_random_spread,
         is_start_chunk, should_generate_structure,
     };
+
+    #[test]
+    fn structure_start_cache_does_not_retain_all_negative_results() {
+        let cache = GlobalStructureCache::new();
+        for x in 0..2048 {
+            cache.get_or_compute_structure_start(
+                pumpkin_data::structures::StructureKeys::AncientCity,
+                x,
+                0,
+                || None,
+            );
+        }
+        assert!(
+            cache
+                .structure_starts
+                .get()
+                .is_some_and(|starts| starts.len() <= 1024)
+        );
+    }
 
     #[test]
     fn concurrent_structure_requests_share_computation() {

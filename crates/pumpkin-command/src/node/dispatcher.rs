@@ -121,8 +121,11 @@ impl<S: CommandSource> CommandDispatcher<S> {
 
     /// Makes a plugin command unavailable until it is registered again.
     fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
-        self.inactive_plugin_commands
-            .insert(Self::normalize_command_name(name.as_ref()));
+        let name = Self::normalize_command_name(name.as_ref());
+        if let Some(node) = self.tree.get(&name) {
+            self.tree.release_commands(node.into());
+        }
+        self.inactive_plugin_commands.insert(name);
     }
 
     /// Makes a plugin command and its aliases unavailable until registration.
@@ -1044,6 +1047,27 @@ mod test {
         let source = DummySource::dummy();
         let result = dispatcher.execute_input("simple", &source);
         assert!(result.is_err_and(|error| error.error_type == &DISPATCHER_UNKNOWN_COMMAND));
+    }
+
+    #[test]
+    fn deactivation_releases_command_capture_after_snapshot_retires() {
+        use std::sync::Arc;
+        let captured = Arc::new(());
+        let weak = Arc::downgrade(&captured);
+        let mut dispatcher = CommandDispatcher::<DummySource>::new();
+        dispatcher.register(
+            CommandArgumentBuilder::new("plugin-command", "test")
+                .with_source("test-plugin")
+                .executes(move |_: &CommandContext| {
+                    let _ = &captured;
+                    Ok(1)
+                }),
+        );
+        let old_snapshot = dispatcher.clone();
+        dispatcher.deactivate_commands_from_source("test-plugin");
+        assert!(weak.upgrade().is_some());
+        drop(old_snapshot);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
